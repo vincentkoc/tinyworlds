@@ -114,6 +114,16 @@ export function addSample(
   };
 }
 
+/** How fast a point at the viewport edge moves in CSS px/s from zoom alone. */
+export function zoomEdgeSpeed(
+  oldScale: number,
+  newScale: number,
+  extent: number,
+  dt: number,
+): number {
+  return (Math.abs(newScale / oldScale - 1) * (extent / 2) * 1000) / dt;
+}
+
 /**
  * Pick a policy from the estimate (once we have a sample) or the initial guess.
  * `speed` is the view's motion in CSS px per second; above the threshold a slow

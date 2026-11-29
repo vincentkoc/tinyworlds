@@ -29,6 +29,7 @@ import {
   browserLoadPolicy,
   emptyEstimate,
   policyFor,
+  zoomEdgeSpeed,
   type NetworkEstimate,
 } from "./network";
 import { levelForScale, planTiles, Pyramid, tileKey, type TileRequest } from "./tiles";
@@ -196,6 +197,8 @@ export class MapEngine {
   private estimate: NetworkEstimate = emptyEstimate();
   private vx = 0;
   private vy = 0;
+  private zoomSpeed = 0;
+  private lastViewScale = 1;
   private lastViewX = 0;
   private lastViewY = 0;
   private lastViewT = 0;
@@ -643,10 +646,17 @@ export class MapEngine {
         const instVy = ((v.y - this.lastViewY) * v.scale * 1000) / dt;
         this.vx = this.vx * 0.55 + instVx * 0.45;
         this.vy = this.vy * 0.55 + instVy * 0.45;
+        this.zoomSpeed = zoomEdgeSpeed(
+          this.lastViewScale,
+          v.scale,
+          Math.max(v.width, v.height),
+          dt,
+        );
       }
     }
     this.lastViewX = v.x;
     this.lastViewY = v.y;
+    this.lastViewScale = v.scale;
     this.lastViewT = now;
     if (!this.inMotion) {
       this.vx *= 0.5;
@@ -817,7 +827,7 @@ export class MapEngine {
       if (tile.state === "error" && now >= tile.retryAt) this.tiles.delete(key);
     }
 
-    const speed = Math.hypot(this.vx, this.vy);
+    const speed = Math.max(Math.hypot(this.vx, this.vy), this.zoomSpeed);
     this.policy = policyFor(this.basePolicy, this.estimate, this.inMotion, speed);
     const plan = planTiles(
       pyramid,
@@ -1556,6 +1566,8 @@ export class MapEngine {
     this.pinch = null;
     const d = this.drag;
     this.drag = null;
+    // A deferred frame may have nothing in flight to kick off a settled redraw.
+    this.invalidate();
     if (!d || e.type === "pointercancel") return;
     const now = performance.now();
     if (d.moved < 6 && now - d.t0 < 400) {
@@ -1570,7 +1582,6 @@ export class MapEngine {
     const vx = (last.x - first.x) / span;
     const vy = (last.y - first.y) / span;
     if (Math.hypot(vx, vy) > 0.08) this.inertia = { vx, vy };
-    this.invalidate();
   };
 
   private tap(x: number, y: number, pointerType: string, now: number): void {

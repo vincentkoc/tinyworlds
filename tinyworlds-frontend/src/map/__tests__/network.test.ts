@@ -10,6 +10,7 @@ import {
   isLocalHost,
   policyFor,
   SLOW_POLICY,
+  zoomEdgeSpeed,
 } from "../network";
 
 describe("isLocalHost", () => {
@@ -80,6 +81,14 @@ describe("addSample and policyFor", () => {
     const p = policyFor(FAST_POLICY, addSample(emptyEstimate(), 400_000, 30), true, 2000);
     expect(p.deferNative).toBe(false);
     expect(p.ring).toBe(1);
+  });
+});
+
+describe("zoomEdgeSpeed", () => {
+  it("measures a centred zoom in either direction, even when there is no pan", () => {
+    expect(zoomEdgeSpeed(1, 1.1, 400, 20)).toBeCloseTo(1000);
+    expect(zoomEdgeSpeed(1, 0.9, 400, 20)).toBeCloseTo(1000);
+    expect(zoomEdgeSpeed(1, 1, 400, 20)).toBe(0);
   });
 });
 
