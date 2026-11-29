@@ -117,7 +117,7 @@ interface Tile {
   bitmap: ImageBitmap | null;
   readyAt: number;
   usedFrame: number;
-  wantedAt: number;
+  unusedSince: number | null;
   abort: AbortController | null;
   retryAt: number;
   pinned: boolean;
@@ -189,6 +189,7 @@ export class MapEngine {
   private dirty = true;
   private lastEmitted = { x: NaN, y: NaN, scale: NaN, width: NaN, height: NaN };
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private staleTimer: ReturnType<typeof setTimeout> | null = null;
 
   // tiles
   private readonly tiles = new Map<string, Tile>();
@@ -332,6 +333,7 @@ export class MapEngine {
     this.windowLights?.dispose();
     cancelAnimationFrame(this.raf);
     if (this.settleTimer) clearTimeout(this.settleTimer);
+    if (this.staleTimer) clearTimeout(this.staleTimer);
     if (this.holdTimer) clearTimeout(this.holdTimer);
     for (const picture of this.pictures.values()) picture.bitmap?.close();
     this.pictures.clear();
@@ -852,7 +854,6 @@ export class MapEngine {
       const tile = this.tiles.get(tileKey(r.z, r.tx, r.ty));
       if (!tile) continue;
       tile.usedFrame = this.frameNo;
-      tile.wantedAt = now;
     }
     this.wanted.length = 0;
     this.wanted.push(...plan.wanted);
@@ -884,8 +885,8 @@ export class MapEngine {
         const tile = this.tiles.get(key);
         let alpha = 0;
         if (tile) {
+          this.keepKeys.add(key);
           tile.usedFrame = this.frameNo;
-          tile.wantedAt = now;
           if (tile.state === "ready") {
             alpha = this.reducedMotion ? 1 : clamp((now - tile.readyAt) / FADE_MS, 0, 1);
           }
@@ -995,32 +996,48 @@ export class MapEngine {
   /** Starts the nearest downloads, and cancels the ones the view has moved away from. */
   private pump(now: number): void {
     const staleMs = this.policy.staleMs;
+    let nextCheck = Infinity;
     for (const tile of this.tiles.values()) {
       if (tile.state !== "loading" || tile.pinned) continue;
-      const leftover = !this.keepKeys.has(tile.key);
+      if (this.keepKeys.has(tile.key)) {
+        tile.unusedSince = null;
+        continue;
+      }
       // a zoom leaves finer in-flight tiles behind immediately; a pan waits a beat
-      const stale = leftover && (tile.z < this.planZ || now - tile.wantedAt > staleMs);
-      if (!stale) continue;
+      tile.unusedSince ??= now;
+      const remaining = tile.unusedSince + staleMs - now;
+      if (tile.z >= this.planZ && remaining > 0) {
+        nextCheck = Math.min(nextCheck, remaining);
+        continue;
+      }
       tile.abort?.abort();
       this.tiles.delete(tile.key);
       this.inflight--;
     }
+    // A settled view may have no other frame or completed download to free a slot.
+    if (this.staleTimer) clearTimeout(this.staleTimer);
+    this.staleTimer = Number.isFinite(nextCheck)
+      ? setTimeout(() => {
+          this.staleTimer = null;
+          this.invalidate();
+        }, Math.ceil(nextCheck))
+      : null;
     const { maxLoads } = this.policy;
     // Pin the overview first, sharing the same download slots as on-screen tiles.
     while (this.inflight < maxLoads) {
       const next = this.pendingBase.shift();
       if (!next) break;
-      this.load(this.pyramid.maxZ, next.tx, next.ty, now, true);
+      this.load(this.pyramid.maxZ, next.tx, next.ty, true);
     }
     if (this.inflight >= maxLoads || this.wanted.length === 0) return;
     this.wanted.sort((a, b) => a.pri - b.pri || a.dist - b.dist);
     for (const w of this.wanted) {
       if (this.inflight >= maxLoads) break;
-      this.load(w.z, w.tx, w.ty, now, false);
+      this.load(w.z, w.tx, w.ty, false);
     }
   }
 
-  private load(z: number, tx: number, ty: number, now: number, pinned: boolean): void {
+  private load(z: number, tx: number, ty: number, pinned: boolean): void {
     const key = tileKey(z, tx, ty);
     if (this.tiles.has(key)) return;
     const abort = new AbortController();
@@ -1033,7 +1050,7 @@ export class MapEngine {
       bitmap: null,
       readyAt: 0,
       usedFrame: this.frameNo,
-      wantedAt: now,
+      unusedSince: null,
       abort,
       retryAt: 0,
       pinned,
