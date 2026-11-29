@@ -51,6 +51,20 @@ export const CRAWL_POLICY: LoadPolicy = {
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
+type NetworkNavigator = Navigator & {
+  connection?: { effectiveType?: string; downlink?: number; rtt?: number };
+};
+
+/** Read the optional Network Information API once, before any tiles have downloaded. */
+export function browserLoadPolicy(): LoadPolicy {
+  const connection = (globalThis.navigator as NetworkNavigator | undefined)?.connection;
+  return initialPolicy(globalThis.location?.hostname, {
+    effectiveType: connection?.effectiveType,
+    downlinkMbps: connection?.downlink,
+    rttMs: connection?.rtt,
+  });
+}
+
 /** A link that can take many 512 px tiles at once (local disk, or a fat pipe). */
 export function isLocalHost(hostname: string | undefined): boolean {
   if (!hostname) return false;
@@ -98,6 +112,16 @@ export function addSample(
     rttMs: estimate.rttMs === 0 ? durationMs : estimate.rttMs * (1 - a) + durationMs * a,
     samples: estimate.samples + 1,
   };
+}
+
+/** How fast a point at the viewport edge moves in CSS px/s from zoom alone. */
+export function zoomEdgeSpeed(
+  oldScale: number,
+  newScale: number,
+  extent: number,
+  dt: number,
+): number {
+  return (Math.abs(newScale / oldScale - 1) * (extent / 2) * 1000) / dt;
 }
 
 /**
