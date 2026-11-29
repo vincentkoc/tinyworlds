@@ -27,10 +27,10 @@ import { WindowLights } from "./window-lights";
 import {
   addSample,
   aheadTiles,
+  browserLoadPolicy,
   emptyEstimate,
-  initialPolicy,
   policyFor,
-  type LoadPolicy,
+  zoomEdgeSpeed,
   type NetworkEstimate,
 } from "./network";
 import { levelForScale, planTiles, Pyramid, tileKey, type TileRequest } from "./tiles";
@@ -192,11 +192,14 @@ export class MapEngine {
   private readonly tiles = new Map<string, Tile>();
   private readonly tries = new Map<string, number>();
   private inflight = 0;
-  private basePolicy: LoadPolicy = initialPolicy();
-  private policy: LoadPolicy = initialPolicy();
+  private readonly basePolicy = browserLoadPolicy();
+  private policy = this.basePolicy;
+  private readonly pendingBase: { tx: number; ty: number }[];
   private estimate: NetworkEstimate = emptyEstimate();
   private vx = 0;
   private vy = 0;
+  private zoomSpeed = 0;
+  private lastViewScale = 1;
   private lastViewX = 0;
   private lastViewY = 0;
   private lastViewT = 0;
@@ -274,10 +277,8 @@ export class MapEngine {
     this.reducedMotion = options.reducedMotion ?? false;
     this.projection = createProjection(options.manifest.geo);
     this.pyramid = new Pyramid(options.manifest);
-    this.basePolicy = initialPolicy(
-      typeof location !== "undefined" ? location.hostname : undefined,
-    );
-    this.policy = { ...this.basePolicy };
+    const base = this.pyramid.all(this.pyramid.maxZ);
+    this.pendingBase = base.length <= 40 ? base : [];
 
     const ctx = this.canvas.getContext("2d");
     const mctx = this.marks.getContext("2d");
@@ -321,7 +322,6 @@ export class MapEngine {
       this.invalidate();
     });
 
-    this.preloadBase();
     this.invalidate();
   }
 
@@ -647,10 +647,17 @@ export class MapEngine {
         const instVy = ((v.y - this.lastViewY) * v.scale * 1000) / dt;
         this.vx = this.vx * 0.55 + instVx * 0.45;
         this.vy = this.vy * 0.55 + instVy * 0.45;
+        this.zoomSpeed = zoomEdgeSpeed(
+          this.lastViewScale,
+          v.scale,
+          Math.max(v.width, v.height),
+          dt,
+        );
       }
     }
     this.lastViewX = v.x;
     this.lastViewY = v.y;
+    this.lastViewScale = v.scale;
     this.lastViewT = now;
     if (!this.inMotion) {
       this.vx *= 0.5;
@@ -821,7 +828,7 @@ export class MapEngine {
       if (tile.state === "error" && now >= tile.retryAt) this.tiles.delete(key);
     }
 
-    const speed = Math.hypot(this.vx, this.vy);
+    const speed = Math.max(Math.hypot(this.vx, this.vy), this.zoomSpeed);
     this.policy = policyFor(this.basePolicy, this.estimate, this.inMotion, speed);
     const plan = planTiles(
       pyramid,
@@ -977,14 +984,6 @@ export class MapEngine {
     }
   }
 
-  /** The coarsest level is small: keep all of it, so there is always something to show. */
-  private preloadBase(): void {
-    const z = this.pyramid.maxZ;
-    const base = this.pyramid.all(z);
-    if (base.length > 40) return;
-    for (const { tx, ty } of base) this.load(z, tx, ty, performance.now(), true);
-  }
-
   /** Starts the nearest downloads, and cancels the ones the view has moved away from. */
   private pump(now: number): void {
     for (const tile of this.tiles.values()) {
@@ -994,10 +993,17 @@ export class MapEngine {
         this.inflight--;
       }
     }
-    if (this.wanted.length === 0) return;
+    const { maxLoads } = this.policy;
+    // Pin the overview first, sharing the same download slots as on-screen tiles.
+    while (this.inflight < maxLoads) {
+      const next = this.pendingBase.shift();
+      if (!next) break;
+      this.load(this.pyramid.maxZ, next.tx, next.ty, now, true);
+    }
+    if (this.inflight >= maxLoads || this.wanted.length === 0) return;
     this.wanted.sort((a, b) => a.pri - b.pri || a.dist - b.dist);
     for (const w of this.wanted) {
-      if (this.inflight >= this.policy.maxLoads) break;
+      if (this.inflight >= maxLoads) break;
       this.load(w.z, w.tx, w.ty, now, false);
     }
   }
@@ -1565,6 +1571,8 @@ export class MapEngine {
     this.pinch = null;
     const d = this.drag;
     this.drag = null;
+    // A deferred frame may have nothing in flight to kick off a settled redraw.
+    this.invalidate();
     if (!d || e.type === "pointercancel") return;
     const now = performance.now();
     if (d.moved < 6 && now - d.t0 < 400) {
@@ -1579,7 +1587,6 @@ export class MapEngine {
     const vx = (last.x - first.x) / span;
     const vy = (last.y - first.y) / span;
     if (Math.hypot(vx, vy) > 0.08) this.inertia = { vx, vy };
-    this.invalidate();
   };
 
   private tap(x: number, y: number, pointerType: string, now: number): void {
