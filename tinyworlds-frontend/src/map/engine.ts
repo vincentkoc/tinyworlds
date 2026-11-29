@@ -111,8 +111,6 @@ interface SightPicture {
 interface Tile {
   key: string;
   z: number;
-  tx: number;
-  ty: number;
   state: "loading" | "ready" | "error";
   bitmap: ImageBitmap | null;
   readyAt: number;
@@ -1044,8 +1042,6 @@ export class MapEngine {
     const tile: Tile = {
       key,
       z,
-      tx,
-      ty,
       state: "loading",
       bitmap: null,
       readyAt: 0,
