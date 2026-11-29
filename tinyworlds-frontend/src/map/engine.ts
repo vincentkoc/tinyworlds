@@ -67,6 +67,8 @@ export interface Pin extends GeoPoint {
   name: string;
 }
 
+type TileCoverage = Readonly<{ ready: number; total: number; loading: number }>;
+
 export interface EngineEvents {
   /** every frame the view changed */
   view: (view: Readonly<ViewState>) => void;
@@ -77,7 +79,7 @@ export interface EngineEvents {
   /** the lit sight changed: hovered, pinned (a click or a tap), or none */
   sight: (shown: { id: string; pinned: boolean } | null) => void;
   /** how much of the view is sharp, for a quiet loading mark */
-  coverage: (info: { ready: number; total: number; loading: number }) => void;
+  coverage: (info: TileCoverage) => void;
 }
 
 export interface EngineOptions {
@@ -255,7 +257,7 @@ export class MapEngine {
     sight: new Set(),
     coverage: new Set(),
   };
-  private lastCoverage = "";
+  private lastCoverage: TileCoverage | null = null;
   private readonly resizeObserver: ResizeObserver;
 
   constructor(options: EngineOptions) {
@@ -344,6 +346,11 @@ export class MapEngine {
   }
 
   // ---- public API ------------------------------------------------------------------------
+
+  /** The last drawn view, for signs that mount after the coverage event. */
+  getCoverage(): TileCoverage | null {
+    return this.lastCoverage;
+  }
 
   on<K extends keyof EngineEvents>(event: K, listener: EngineEvents[K]): () => void {
     this.listeners[event].add(listener);
@@ -623,7 +630,8 @@ export class MapEngine {
     const range = this.pyramid.range(z, v);
     let total = 0;
     let ready = 0;
-    let loading = 0;
+    // Visible tiles queued by this draw count alongside downloads already in flight.
+    let loading = this.wanted.length;
     for (let ty = range.ty0; ty <= range.ty1; ty++) {
       for (let tx = range.tx0; tx <= range.tx1; tx++) {
         if (!this.pyramid.has(z, tx, ty)) continue;
@@ -633,10 +641,10 @@ export class MapEngine {
         else if (tile?.state === "loading") loading++;
       }
     }
-    const key = `${ready}/${total}/${loading}`;
-    if (key === this.lastCoverage) return;
-    this.lastCoverage = key;
+    const last = this.lastCoverage;
+    if (last && last.ready === ready && last.total === total && last.loading === loading) return;
     const info = { ready, total, loading };
+    this.lastCoverage = info;
     for (const listener of this.listeners.coverage) listener(info);
   }
 
