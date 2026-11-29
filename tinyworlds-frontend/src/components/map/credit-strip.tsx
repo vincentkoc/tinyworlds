@@ -43,9 +43,11 @@ export function CreditStrip({
     };
     write();
     const offView = engine.on("view", write);
-    const offCover = engine.on("coverage", ({ ready, total }) => {
-      if (loading.current) loading.current.hidden = !(total > 0 && ready < total);
-    });
+    const writeCoverage = (info = engine.getCoverage()) => {
+      if (loading.current) loading.current.hidden = !info?.loading;
+    };
+    writeCoverage();
+    const offCover = engine.on("coverage", writeCoverage);
     return () => {
       offView();
       offCover();
