@@ -23,13 +23,19 @@ describe("minScaleFor", () => {
 });
 
 describe("clampCentre", () => {
+  it("lets the centre reach the map edge when the zoom limit is disabled", () => {
+    for (const minZoom of [undefined, 0, -1, Number.NaN, Infinity]) {
+      expect(clampCentre(0, 100, 0, 1000, minZoom)).toBe(0);
+    }
+  });
+
   it("keeps the view inside the range", () => {
-    expect(clampCentre(50, 100, 0, 1000)).toBe(100);
-    expect(clampCentre(990, 100, 0, 1000)).toBe(900);
-    expect(clampCentre(400, 100, 0, 1000)).toBe(400);
+    expect(clampCentre(50, 100, 0, 1000, 1)).toBe(100);
+    expect(clampCentre(990, 100, 0, 1000, 1)).toBe(900);
+    expect(clampCentre(400, 100, 0, 1000, 1)).toBe(400);
   });
 
   it("centres a view wider than the range", () => {
-    expect(clampCentre(10, 800, 0, 1000)).toBe(500);
+    expect(clampCentre(10, 800, 0, 1000, 1)).toBe(500);
   });
 });

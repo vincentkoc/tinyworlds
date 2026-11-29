@@ -629,14 +629,8 @@ export class MapEngine {
     v.scale = clamp(v.scale, this.minScale, this.manifest.maxScale);
     const hw = v.width / 2 / v.scale;
     const hh = v.height / 2 / v.scale;
-    if (this.minZoom !== undefined) {
-      // a world with a zoom-out limit keeps the view on the map: no panning out into the paper
-      v.x = clampCentre(v.x, hw, b.minX, b.maxX);
-      v.y = clampCentre(v.y, hh, b.minY, b.maxY);
-    } else {
-      v.x = clamp(v.x, b.minX, b.maxX);
-      v.y = clamp(v.y, b.minY, b.maxY);
-    }
+    v.x = clampCentre(v.x, hw, b.minX, b.maxX, this.minZoom);
+    v.y = clampCentre(v.y, hh, b.minY, b.maxY, this.minZoom);
     v.left = v.x - hw;
     v.right = v.x + hw;
     v.top = v.y - hh;

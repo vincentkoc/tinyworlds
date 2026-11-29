@@ -9,6 +9,10 @@ import type { Bounds } from "./manifest";
 /** Without a minZoom: the whole map fits, at this share of the fitting scale. */
 export const FIT_SHARE = 0.6;
 
+function hasZoomLimit(minZoom: number | undefined): minZoom is number {
+  return minZoom !== undefined && Number.isFinite(minZoom) && minZoom > 0;
+}
+
 /** The furthest-out scale for a view of width × height CSS px. */
 export function minScaleFor(
   width: number,
@@ -19,17 +23,24 @@ export function minScaleFor(
 ): number {
   const w = bounds.maxX - bounds.minX;
   const h = bounds.maxY - bounds.minY;
-  if (minZoom === undefined || !Number.isFinite(minZoom) || minZoom <= 0) {
+  if (!hasZoomLimit(minZoom)) {
     return Math.min(Math.min(width / w, height / h) * FIT_SHARE, maxScale, 1);
   }
   return Math.min(Math.max(width / w, height / h) * minZoom, maxScale);
 }
 
 /**
- * A view centre along one axis, kept so the view (half of it `half` map px) stays inside lo–hi;
- * a view wider than that range is centred on it.
+ * Keep the centre in the map's range. With a zoom limit, keep the whole view
+ * inside the range, or centre it when the view is wider.
  */
-export function clampCentre(centre: number, half: number, lo: number, hi: number): number {
+export function clampCentre(
+  centre: number,
+  half: number,
+  lo: number,
+  hi: number,
+  minZoom?: number,
+): number {
+  if (!hasZoomLimit(minZoom)) return Math.min(hi, Math.max(lo, centre));
   if (half * 2 >= hi - lo) return (lo + hi) / 2;
   return Math.min(hi - half, Math.max(lo + half, centre));
 }
