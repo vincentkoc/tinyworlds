@@ -630,8 +630,17 @@ export class MapEngine {
     const range = this.pyramid.range(z, v);
     let total = 0;
     let ready = 0;
-    // Visible tiles queued by this draw count alongside downloads already in flight.
-    let loading = this.wanted.length;
+    let loading = 0;
+    for (const want of this.wanted) {
+      if (
+        want.z === z &&
+        want.tx >= range.tx0 &&
+        want.tx <= range.tx1 &&
+        want.ty >= range.ty0 &&
+        want.ty <= range.ty1
+      )
+        loading++;
+    }
     for (let ty = range.ty0; ty <= range.ty1; ty++) {
       for (let tx = range.tx0; tx <= range.tx1; tx++) {
         if (!this.pyramid.has(z, tx, ty)) continue;
