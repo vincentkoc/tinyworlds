@@ -26,9 +26,9 @@ import {
 import { WindowLights } from "./window-lights";
 import {
   addSample,
+  browserLoadPolicy,
   emptyEstimate,
-  initialPolicy,
-  type LoadPolicy,
+  policyFor,
   type NetworkEstimate,
 } from "./network";
 import { levelForScale, planTiles, Pyramid, tileKey, type TileRequest } from "./tiles";
@@ -190,7 +190,8 @@ export class MapEngine {
   private readonly tiles = new Map<string, Tile>();
   private readonly tries = new Map<string, number>();
   private inflight = 0;
-  private policy: LoadPolicy = initialPolicy();
+  private readonly basePolicy = browserLoadPolicy();
+  private readonly pendingBase: { tx: number; ty: number }[];
   private estimate: NetworkEstimate = emptyEstimate();
 
   // motion
@@ -266,7 +267,8 @@ export class MapEngine {
     this.reducedMotion = options.reducedMotion ?? false;
     this.projection = createProjection(options.manifest.geo);
     this.pyramid = new Pyramid(options.manifest);
-    this.policy = initialPolicy(typeof location !== "undefined" ? location.hostname : undefined);
+    const base = this.pyramid.all(this.pyramid.maxZ);
+    this.pendingBase = base.length <= 40 ? base : [];
 
     const ctx = this.canvas.getContext("2d");
     const mctx = this.marks.getContext("2d");
@@ -310,7 +312,6 @@ export class MapEngine {
       this.invalidate();
     });
 
-    this.preloadBase();
     this.invalidate();
   }
 
@@ -930,14 +931,6 @@ export class MapEngine {
     }
   }
 
-  /** The coarsest level is small: keep all of it, so there is always something to show. */
-  private preloadBase(): void {
-    const z = this.pyramid.maxZ;
-    const base = this.pyramid.all(z);
-    if (base.length > 40) return;
-    for (const { tx, ty } of base) this.load(z, tx, ty, performance.now(), true);
-  }
-
   /** Starts the nearest downloads, and cancels the ones the view has moved away from. */
   private pump(now: number): void {
     for (const tile of this.tiles.values()) {
@@ -947,10 +940,17 @@ export class MapEngine {
         this.inflight--;
       }
     }
-    if (this.wanted.length === 0) return;
+    const { maxLoads } = policyFor(this.basePolicy, this.estimate, false, 0);
+    // Pin the overview first, sharing the same download slots as on-screen tiles.
+    while (this.inflight < maxLoads) {
+      const next = this.pendingBase.shift();
+      if (!next) break;
+      this.load(this.pyramid.maxZ, next.tx, next.ty, now, true);
+    }
+    if (this.inflight >= maxLoads || this.wanted.length === 0) return;
     this.wanted.sort((a, b) => a.pri - b.pri || a.dist - b.dist);
     for (const w of this.wanted) {
-      if (this.inflight >= this.policy.maxLoads) break;
+      if (this.inflight >= maxLoads) break;
       this.load(w.z, w.tx, w.ty, now, false);
     }
   }

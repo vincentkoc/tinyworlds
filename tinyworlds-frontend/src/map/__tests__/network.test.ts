@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   addSample,
   aheadTiles,
+  browserLoadPolicy,
   CRAWL_POLICY,
   emptyEstimate,
   FAST_POLICY,
@@ -30,12 +31,32 @@ describe("initialPolicy", () => {
     expect(initialPolicy("cdn.example", { effectiveType: "3g" })).toEqual(SLOW_POLICY);
     expect(initialPolicy("cdn.example", { effectiveType: "4g" }).maxLoads).toBe(6);
   });
+  it("reads the browser hint names and tolerates an unavailable API", () => {
+    try {
+      vi.stubGlobal("location", { hostname: "cdn.example" });
+      for (const connection of [{ effectiveType: "2g" }, { downlink: 0.5 }, { rtt: 450 }]) {
+        vi.stubGlobal("navigator", { connection });
+        expect(browserLoadPolicy()).toEqual(CRAWL_POLICY);
+      }
+      vi.stubGlobal("navigator", {});
+      expect(browserLoadPolicy().maxLoads).toBe(6);
+      vi.stubGlobal("navigator", undefined);
+      vi.stubGlobal("location", undefined);
+      expect(browserLoadPolicy().maxLoads).toBe(6);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("addSample and policyFor", () => {
-  it("ignores a tiny tile, which is mostly latency", () => {
-    const est = addSample(emptyEstimate(), 6_000, 400);
-    expect(est.samples).toBe(0);
+  it("adapts to slow and fast transfers starting at 40,000 bytes", () => {
+    const empty = emptyEstimate();
+    expect(addSample(empty, 39_999, 800)).toBe(empty);
+    const slow = addSample(empty, 40_000, 800);
+    expect(policyFor(FAST_POLICY, slow, false, 0).maxLoads).toBe(2);
+    const fast = addSample(empty, 40_000, 10);
+    expect(policyFor(CRAWL_POLICY, fast, false, 0).maxLoads).toBe(12);
   });
   it("moves to a fast policy after a quick local download", () => {
     let est = emptyEstimate();
